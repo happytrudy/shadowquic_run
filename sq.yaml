@@ -1,0 +1,22 @@
+inbound:
+    type: shadowquic
+    bind-addr: "[::]:25665"
+    users:
+        - username: "dubux"
+          password: "!Opopop880@@"
+    jls-upstream:
+        addr: "www.apple.com:443"
+    alpn: ["h3"]
+    min-mtu: 1280
+    initial-mtu: 1280
+    congestion-control: bbr
+    zero-rtt: true
+    gso: false
+    mtu-discovery: true
+    blackhole-detection: false
+outbound:
+    type: direct
+log-level: "warn"
+
+
+
