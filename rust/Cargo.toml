@@ -1,0 +1,8 @@
+[package]
+name = "shadowquic-run"
+version = "1.0.0"
+edition = "2021"
+
+[[bin]]
+name = "shadowquic-run"
+path = "src/main.rs"

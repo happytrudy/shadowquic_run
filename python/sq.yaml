@@ -1,0 +1,21 @@
+# Edit this file to configure the ShadowQUIC server.
+inbound:
+  type: shadowquic
+  bind-addr: "0.0.0.0:20028"
+  users:
+    - username: "admin"
+      password: "admin"
+  server-name: "www.apple.com"
+  jls-upstream:
+    addr: "www.apple.com:443"
+  alpn: ["h3"]
+  congestion-control: bbr
+  initial-mtu: 1300
+  min-mtu: 1290
+  zero-rtt: true
+  gso: true
+  mtu-discovery: true
+outbound:
+  type: direct
+  dns-strategy: prefer-ipv4
+log-level: info
