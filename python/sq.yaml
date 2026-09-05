@@ -1,11 +1,15 @@
 # Edit this file to configure the ShadowQUIC server.
+# To use SunnyQuic, change the inbound type to sunnyquic and fill in cert-path/key-path below.
 inbound:
+  # cert-path: "/absolute/path/to/fullchain.pem"
+  # key-path: "/absolute/path/to/private.key"
   type: shadowquic
   bind-addr: "0.0.0.0:20028"
   users:
     - username: "admin"
       password: "admin"
   server-name: "www.apple.com"
+  # SunnyQuic does not use jls-upstream; remove this block when switching type.
   jls-upstream:
     addr: "www.apple.com:443"
   alpn: ["h3"]

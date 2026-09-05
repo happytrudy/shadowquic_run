@@ -12,10 +12,15 @@ const { spawn } = require('child_process');
 // Edit this single flat object to configure the whole server. No environment variables are required.
 // The values below are the actual startup configuration.
 const CONFIG = {
+  // Set to "sunnyquic" to use a TLS certificate and private key.
+  inboundType: 'shadowquic',
   bindAddr: '0.0.0.0:20028',
   users: [{ username: 'admin', password: 'admin' }],
   serverName: 'www.apple.com',
-  jlsUpstreamAddr: 'www.apple.com:443',
+  certPath: '', // Required for sunnyquic; relative paths are resolved from nodejs/.
+  keyPath: '', // Required for sunnyquic; relative paths are resolved from nodejs/.
+  maxPathNum: 12, // SunnyQuic only; set to 0 to disable multipath.
+  jlsUpstreamAddr: 'www.apple.com:443', // ShadowQUIC only.
   jlsRateLimit: null, // bps; null means unlimited
   alpn: ['h3'],
   congestionControl: 'bbr',
@@ -58,6 +63,9 @@ function fail(message) {
 
 function validateConfig() {
   const server = EFFECTIVE_CONFIG;
+  if (!['shadowquic', 'sunnyquic'].includes(server.inboundType)) {
+    fail('inboundType must be shadowquic or sunnyquic');
+  }
   if (!server.bindAddr || !server.bindAddr.includes(':')) {
     fail('server.bindAddr must include a port, for example 0.0.0.0:1443');
   }
@@ -69,8 +77,37 @@ function validateConfig() {
       fail(`server.users[${index}] needs a username and password`);
     }
   }
-  if (!server.jlsUpstreamAddr || !server.jlsUpstreamAddr.includes(':')) {
+  if (
+    server.inboundType === 'shadowquic' &&
+    (!server.jlsUpstreamAddr || !server.jlsUpstreamAddr.includes(':'))
+  ) {
     fail('jlsUpstreamAddr must include a port, for example cloudflare.com:443');
+  }
+  if (server.inboundType === 'sunnyquic') {
+    if (!server.certPath) {
+      fail('certPath is required when inboundType is sunnyquic');
+    }
+    if (!server.keyPath) {
+      fail('keyPath is required when inboundType is sunnyquic');
+    }
+    if (!server.serverName) {
+      fail('serverName is required when inboundType is sunnyquic');
+    }
+    if (!Number.isInteger(server.maxPathNum) || server.maxPathNum < 0) {
+      fail('maxPathNum must be a non-negative integer');
+    }
+    const certPath = path.resolve(__dirname, server.certPath);
+    const keyPath = path.resolve(__dirname, server.keyPath);
+    const certificateFilesExist = [certPath, keyPath].every((filePath) => {
+      try {
+        return fs.statSync(filePath).isFile();
+      } catch {
+        return false;
+      }
+    });
+    if (!certificateFilesExist) {
+      fail(`SunnyQuic certificate or private key not found: ${certPath}, ${keyPath}`);
+    }
   }
   if (server.initialMtu < 1200 || server.minMtu < 1200 || server.initialMtu <= server.minMtu) {
     fail('server.initialMtu must be greater than server.minMtu, and both must be at least 1200');
@@ -171,28 +208,37 @@ function toYaml(value, indent = 0) {
 
 function buildShadowQuicConfig() {
   const server = EFFECTIVE_CONFIG;
-  const jlsUpstream = { addr: server.jlsUpstreamAddr };
-  if (server.jlsRateLimit !== null && server.jlsRateLimit !== undefined) {
-    jlsUpstream['rate-limit'] = server.jlsRateLimit;
+  const inbound = {
+    type: server.inboundType,
+    'bind-addr': server.bindAddr,
+    users: server.users.map((user) => ({
+      username: user.username,
+      password: user.password,
+    })),
+    'server-name': server.serverName || null,
+    alpn: server.alpn,
+    'congestion-control': server.congestionControl,
+    'initial-mtu': server.initialMtu,
+    'min-mtu': server.minMtu,
+    'zero-rtt': server.zeroRtt,
+    gso: server.gso,
+    'mtu-discovery': server.mtuDiscovery,
+  };
+
+  if (server.inboundType === 'sunnyquic') {
+    inbound['cert-path'] = path.resolve(__dirname, server.certPath);
+    inbound['key-path'] = path.resolve(__dirname, server.keyPath);
+    inbound['max-path-num'] = server.maxPathNum;
+  } else {
+    const jlsUpstream = { addr: server.jlsUpstreamAddr };
+    if (server.jlsRateLimit !== null && server.jlsRateLimit !== undefined) {
+      jlsUpstream['rate-limit'] = server.jlsRateLimit;
+    }
+    inbound['jls-upstream'] = jlsUpstream;
   }
+
   return {
-    inbound: {
-      type: 'shadowquic',
-      'bind-addr': server.bindAddr,
-      users: server.users.map((user) => ({
-        username: user.username,
-        password: user.password,
-      })),
-      'server-name': server.serverName || null,
-      'jls-upstream': jlsUpstream,
-      alpn: server.alpn,
-      'congestion-control': server.congestionControl,
-      'initial-mtu': server.initialMtu,
-      'min-mtu': server.minMtu,
-      'zero-rtt': server.zeroRtt,
-      gso: server.gso,
-      'mtu-discovery': server.mtuDiscovery,
-    },
+    inbound,
     outbound: {
       type: 'direct',
       'dns-strategy': server.dnsStrategy,
@@ -318,11 +364,15 @@ async function main() {
   });
 }
 
-process.once('SIGINT', () => { shutdown('SIGINT'); });
-process.once('SIGTERM', () => { shutdown('SIGTERM'); });
+if (require.main === module) {
+  process.once('SIGINT', () => { shutdown('SIGINT'); });
+  process.once('SIGTERM', () => { shutdown('SIGTERM'); });
 
-main().catch(async (error) => {
-  log(error.stack || error.message, 'ERROR');
-  state.status = 'error';
-  await shutdown('startup failure', 1);
-});
+  main().catch(async (error) => {
+    log(error.stack || error.message, 'ERROR');
+    state.status = 'error';
+    await shutdown('startup failure', 1);
+  });
+}
+
+module.exports = { CONFIG, buildShadowQuicConfig, toYaml, validateConfig };
